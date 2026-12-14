@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "0 6 * * *"
   workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild and re-publish image even if upstream is unchanged
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -38,7 +43,8 @@ jobs:
           echo "upstream=$UPSTREAM"
           echo "current=$CURRENT"
           echo "version=$VERSION"
-          if [ "$UPSTREAM" = "$CURRENT" ]; then
+          FORCE="${{ inputs.force }}"
+          if [ "$UPSTREAM" = "$CURRENT" ] && [ "$FORCE" != "true" ]; then
             echo "update_needed=false" >> "$GITHUB_OUTPUT"
             echo "Upstream already pinned, nothing to do."
           else
@@ -82,7 +88,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add telegram-bot-api
-          git commit -m "chore(submodule): bump telegram-bot-api to v${VERSION} (${SHA:0:7})"
+          git diff --cached --quiet || git commit -m "chore(submodule): bump telegram-bot-api to v${VERSION} (${SHA:0:7})"
           git tag -f "v${VERSION}"
           git push origin HEAD:"${{ github.ref_name }}"
           git push -f origin "v${VERSION}"
