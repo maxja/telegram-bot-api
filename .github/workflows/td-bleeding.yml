@@ -1,0 +1,66 @@
+name: TD bleeding edge
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: td-bleeding
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Rewrite SSH submodule URLs to HTTPS
+        run: git config --global url."https://github.com/".insteadOf "git@github.com:"
+
+      - name: Detect td upstream state
+        id: upstream
+        run: |
+          UPSTREAM=$(git ls-remote https://github.com/tdlib/td.git refs/heads/master | cut -d' ' -f1)
+          CURRENT=$(git -C telegram-bot-api/td rev-parse HEAD)
+          echo "upstream=$UPSTREAM"
+          echo "current=$CURRENT"
+          if [ "$UPSTREAM" = "$CURRENT" ]; then
+            echo "update_needed=false" >> "$GITHUB_OUTPUT"
+            echo "td already pinned at upstream master."
+          else
+            echo "update_needed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update td submodule
+        if: steps.upstream.outputs.update_needed == 'true'
+        run: |
+          git -C telegram-bot-api submodule update --remote td
+          git -C telegram-bot-api add td
+
+      - name: Test build
+        if: steps.upstream.outputs.update_needed == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: telegram-bot-api:td-test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Commit td bump
+        if: steps.upstream.outputs.update_needed == 'true'
+        run: |
+          SHA="${{ steps.upstream.outputs.upstream }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add telegram-bot-api
+          git commit -m "chore(submodule): bump td to master (${SHA:0:7})"
+          git push origin HEAD:"${{ github.ref_name }}"
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]

@@ -1,0 +1,125 @@
+name: Upstream update
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: upstream-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Rewrite SSH submodule URLs to HTTPS
+        run: git config --global url."https://github.com/".insteadOf "git@github.com:"
+
+      - name: Detect upstream state
+        id: upstream
+        run: |
+          UPSTREAM=$(git ls-remote https://github.com/tdlib/telegram-bot-api.git refs/heads/master | cut -d' ' -f1)
+          CURRENT=$(git -C telegram-bot-api rev-parse HEAD)
+          VERSION=$(curl -fsSL https://raw.githubusercontent.com/tdlib/telegram-bot-api/master/CMakeLists.txt \
+            | grep -oP 'project\(TelegramBotApi VERSION \K[0-9]+\.[0-9]+')
+          echo "upstream=$UPSTREAM"
+          echo "current=$CURRENT"
+          echo "version=$VERSION"
+          if [ "$UPSTREAM" = "$CURRENT" ]; then
+            echo "update_needed=false" >> "$GITHUB_OUTPUT"
+            echo "Upstream already pinned, nothing to do."
+          else
+            echo "update_needed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update submodules
+        if: steps.upstream.outputs.update_needed == 'true'
+        run: |
+          git submodule update --remote telegram-bot-api
+          git submodule update --init --recursive
+          git -C telegram-bot-api submodule status
+
+      - name: Set up Docker Buildx
+        if: steps.upstream.outputs.update_needed == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Test build
+        if: steps.upstream.outputs.update_needed == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: telegram-bot-api:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test binary
+        if: steps.upstream.outputs.update_needed == 'true'
+        run: |
+          docker create --name probe telegram-bot-api:test
+          docker cp probe:/telegram-bot-api /tmp/telegram-bot-api
+          docker rm probe
+          /tmp/telegram-bot-api --version
+
+      - name: Commit and tag
+        if: steps.upstream.outputs.update_needed == 'true'
+        run: |
+          VERSION="${{ steps.upstream.outputs.version }}"
+          SHA="${{ steps.upstream.outputs.upstream }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add telegram-bot-api
+          git commit -m "chore(submodule): bump telegram-bot-api to v${VERSION} (${SHA:0:7})"
+          git tag -f "v${VERSION}"
+          git push origin HEAD:"${{ github.ref_name }}"
+          git push -f origin "v${VERSION}"
+
+      - name: Login to GHCR
+        if: steps.upstream.outputs.update_needed == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image to GHCR
+        if: steps.upstream.outputs.update_needed == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:v${{ steps.upstream.outputs.version }}
+            ghcr.io/${{ github.repository }}:latest
+          cache-from: type=gha
+
+      - name: Login to Docker Hub
+        if: steps.upstream.outputs.update_needed == 'true' && env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push image to Docker Hub
+        if: steps.upstream.outputs.update_needed == 'true' && env.DOCKERHUB_USERNAME != ''
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_REPOSITORY || format('{0}/telegram-bot-api', secrets.DOCKERHUB_USERNAME) }}:v${{ steps.upstream.outputs.version }}
+            ${{ secrets.DOCKERHUB_REPOSITORY || format('{0}/telegram-bot-api', secrets.DOCKERHUB_USERNAME) }}:latest
+          cache-from: type=gha
