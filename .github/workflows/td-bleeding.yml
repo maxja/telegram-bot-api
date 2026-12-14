@@ -27,8 +27,8 @@ jobs:
         run: |
           UPSTREAM=$(git ls-remote https://github.com/tdlib/td.git refs/heads/master | cut -f1)
           CURRENT=$(git -C telegram-bot-api/td rev-parse HEAD)
-          echo "upstream=$UPSTREAM"
-          echo "current=$CURRENT"
+          echo "upstream=$UPSTREAM" >> "$GITHUB_OUTPUT"
+          echo "current=$CURRENT" >> "$GITHUB_OUTPUT"
           if [ "$UPSTREAM" = "$CURRENT" ]; then
             echo "update_needed=false" >> "$GITHUB_OUTPUT"
             echo "td already pinned at upstream master."

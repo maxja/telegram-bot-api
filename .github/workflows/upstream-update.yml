@@ -39,9 +39,9 @@ jobs:
           CURRENT=$(git -C telegram-bot-api rev-parse HEAD)
           VERSION=$(curl -fsSL https://raw.githubusercontent.com/tdlib/telegram-bot-api/master/CMakeLists.txt \
             | grep -oP 'project\(TelegramBotApi VERSION \K[0-9]+\.[0-9]+')
-          echo "upstream=$UPSTREAM"
-          echo "current=$CURRENT"
-          echo "version=$VERSION"
+          echo "upstream=$UPSTREAM" >> "$GITHUB_OUTPUT"
+          echo "current=$CURRENT" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           FORCE="${{ inputs.force }}"
           if [ "$UPSTREAM" = "$CURRENT" ] && [ "$FORCE" != "true" ]; then
             echo "update_needed=false" >> "$GITHUB_OUTPUT"
